@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package clover2.robot.v1;
+
+option go_package = "github.com/klever-coex/clover2-cli/robot/protocol/gen/clover2/robot/v1;robotv1";
+
+import "clover2/robot/v1/error.proto";
+import "clover2/robot/v1/health.proto";
+import "clover2/robot/v1/hostname.proto";
+import "clover2/robot/v1/info.proto";
+
+message Response {
+  string request_id = 1;
+
+  oneof result {
+    Health health = 10;
+    Info info = 11;
+    HostnameGetResponse hostname_get = 12;
+  }
+
+  Error error = 100;
+}

@@ -1,65 +1,57 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
-	"github.com/klever-coex/clover2-cli/internal/agent/system"
-	"github.com/klever-coex/clover2-cli/internal/agentapi"
-	"github.com/klever-coex/clover2-cli/internal/cliapp"
+	"github.com/klever-coex/clover2-cli/internal/robot"
+
+	"github.com/klever-coex/clover2-cli/robot/protocol"
+	robotv1 "github.com/klever-coex/clover2-cli/robot/protocol/gen/clover2/robot/v1"
 
 	"github.com/docker/docker/client"
 )
 
 const (
-	DefaultListen    = "127.0.0.1:7550"
+	DefaultPort      = "7550"
+	DefaultListen    = "127.0.0.1:" + DefaultPort
 	DefaultTokenFile = "/etc/clover2/agent.token"
 	shutdownGrace    = 5 * time.Second
+
+	dockerPingTimeout = 2 * time.Second
 )
 
 type Options struct {
-	Token   []byte
-	Version string
-	Log     *slog.Logger
-	Started time.Time
+	Token []byte
+	Log   *slog.Logger
 }
 
 type server struct {
 	opts   Options
-	system *system.Handler
-	caps   *capabilitySet
+	caller protocol.Caller
 }
 
-func New(opts Options, cli *client.Client) *server {
+func New(opts Options, caller protocol.Caller) *server {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
 
-	if opts.Started.IsZero() {
-		opts.Started = time.Now()
-	}
-
-	s := &server{
-		opts: opts,
-	}
-
-	s.system = system.NewHandler(opts.Version, opts.Started, s.caps.snapshot)
-
-	return s
+	return &server{opts: opts, caller: caller}
 }
 
 func (s *server) Handler() http.Handler {
 	m := http.NewServeMux()
-	s.system.Register(m)
+	m.HandleFunc("POST "+protocol.Route, s.rpc)
 
 	var h http.Handler = m
 	if len(s.opts.Token) > 0 {
@@ -71,7 +63,30 @@ func (s *server) Handler() http.Handler {
 	return s.withLogging(h)
 }
 
-func Serve(ctx context.Context, listen, tokenFile string) error {
+func (s *server) rpc(w http.ResponseWriter, r *http.Request) {
+	var req robotv1.Request
+
+	data, err := io.ReadAll(io.LimitReader(r.Body, protocol.MaxMessageBytes))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "", protocol.NewError(robotv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "reading request: %v", err))
+		return
+	}
+
+	if err := protocol.Unmarshal(r.Header.Get("Content-Type"), data, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "", protocol.NewError(robotv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid request: %v", err))
+		return
+	}
+
+	resp, err := s.caller.Call(r.Context(), &req)
+	if err != nil {
+		writeError(w, statusOf(err), req.GetRequestId(), err)
+		return
+	}
+
+	writeResponse(w, http.StatusOK, resp)
+}
+
+func Serve(ctx context.Context, listen, tokenFile, version string) error {
 	var token []byte
 	if tokenFile == "" {
 		fmt.Fprintln(os.Stderr, "warning: running WITHOUT auth: anyone on the network can execute commands via this agent; pass --token-file to enable")
@@ -91,13 +106,18 @@ func Serve(ctx context.Context, listen, tokenFile string) error {
 
 	dockerCli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
-		slog.Warn("docker client init failed; docker endpoints will report 503", "err", err)
+		return fmt.Errorf("docker client init: %w", err)
 	}
 
+	caps := newCapabilitySet(dockerProbe(dockerCli))
+	go caps.run(ctx)
+
 	agentServer := New(Options{
-		Token:   token,
-		Version: cliapp.Version,
-	}, dockerCli)
+		Token: token,
+	}, robot.NewDispatch(robot.Options{
+		AgentVersion: version,
+		Capabilities: caps.snapshot,
+	}))
 
 	srv := &http.Server{
 		Addr:              listen,
@@ -106,9 +126,7 @@ func Serve(ctx context.Context, listen, tokenFile string) error {
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
-	slog.Info("agent listening", "addr", listen, "api", "v"+strconv.Itoa(agentapi.APIVersion), "auth", len(token) > 0)
-
-	go agentServer.caps.run(ctx)
+	slog.Info("agent listening", "addr", listen, "auth", len(token) > 0)
 
 	go func() {
 		<-ctx.Done()
@@ -132,7 +150,7 @@ func EnsureToken(path string) ([]byte, error) {
 			return nil, fmt.Errorf("token file %s is empty; remove it and restart to generate a new one", path)
 		}
 
-		return token, nil
+		return bytes.TrimSpace(token), nil
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("token file %s is not readable: %w", path, err)
 	}

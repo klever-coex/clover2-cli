@@ -24,7 +24,7 @@ jobs:
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
 
       - name: vet
-        run: go vet ./...
+        run: go vet ./... && (cd robot && go vet ./...)
 
       - name: test
-        run: go test ./...
+        run: go test ./... && (cd robot && go test ./...)

@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package clover2.robot.v1;
+
+option go_package = "github.com/klever-coex/clover2-cli/robot/protocol/gen/clover2/robot/v1;robotv1";
+
+message HealthRequest {}
+
+message Health {
+  string agent_version = 1;
+  string robot_name = 2;
+  uint64 uptime_s = 3;
+}

@@ -142,3 +142,6 @@ func printJSON(w io.Writer, v any) error {
 
 	return enc.Encode(v)
 }
+
+// SetOutput redirects Emit output; tests use it to capture stdout.
+func SetOutput(w io.Writer) { out = w }

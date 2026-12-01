@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package clover2.robot.v1;
+
+option go_package = "github.com/klever-coex/clover2-cli/robot/protocol/gen/clover2/robot/v1;robotv1";
+
+message InfoRequest {}
+
+message Info {
+  string agent_version = 1;
+  string os = 2;
+  string arch = 3;
+  string distro = 4;
+  string hostname = 5;
+  string agent_user = 6;
+  Capabilities capabilities = 7;
+  DiskInfo disk = 8;
+  MemInfo mem = 9;
+}
+
+message Capabilities {
+  bool docker = 1;
+}
+
+message DiskInfo {
+  uint64 total_bytes = 1;
+  uint64 free_bytes = 2;
+}
+
+message MemInfo {
+  uint64 total_bytes = 1;
+  uint64 available_bytes = 2;
+}

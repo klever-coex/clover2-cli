@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package clover2.robot.v1;
+
+option go_package = "github.com/klever-coex/clover2-cli/robot/protocol/gen/clover2/robot/v1;robotv1";
+
+message HostnameGetRequest {}
+
+message HostnameGetResponse {
+  string hostname = 1;
+}

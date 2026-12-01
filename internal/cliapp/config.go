@@ -95,10 +95,6 @@ func parse(path string) (Config, error) {
 			Bucket   string `json:"bucket"`
 			Secure   *bool  `json:"secure"`
 		} `json:"artifact"`
-		Agent struct {
-			URL       string `json:"url"`
-			TokenFile string `json:"token_file"`
-		} `json:"agent"`
 	}
 
 	data, err := os.ReadFile(path)
@@ -122,13 +118,6 @@ func parse(path string) (Config, error) {
 			Endpoint: raw.Artifact.Endpoint,
 			Bucket:   raw.Artifact.Bucket,
 			Secure:   raw.Artifact.Secure,
-		},
-		Agent: struct {
-			URL       string
-			TokenFile string
-		}{
-			URL:       raw.Agent.URL,
-			TokenFile: raw.Agent.TokenFile,
 		},
 	}, nil
 }

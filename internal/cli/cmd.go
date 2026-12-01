@@ -5,6 +5,7 @@ import (
 
 	"github.com/klever-coex/clover2-cli/internal/cli/agent"
 	"github.com/klever-coex/clover2-cli/internal/cli/artifact"
+	"github.com/klever-coex/clover2-cli/internal/cli/robot"
 	"github.com/klever-coex/clover2-cli/internal/cli/version"
 	"github.com/klever-coex/clover2-cli/internal/cliapp"
 )
@@ -30,6 +31,8 @@ func NewCommand() *cobra.Command {
 	})
 
 	root.AddCommand(agent.Command())
+	root.AddCommand(robotcmd.Commands(robotcmd.Local)...)
+	root.AddCommand(robotCommand())
 	root.AddCommand(artifact.Command())
 	root.AddCommand(version.Command())
 

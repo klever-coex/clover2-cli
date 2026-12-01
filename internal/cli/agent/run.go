@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	core "github.com/klever-coex/clover2-cli/internal/agent"
+	"github.com/klever-coex/clover2-cli/internal/cliapp"
 )
 
 func runCmd() *cobra.Command {
@@ -22,7 +23,7 @@ func runCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			return core.Serve(ctx, listen, tokenFile)
+			return core.Serve(ctx, listen, tokenFile, cliapp.Version)
 		},
 	}
 

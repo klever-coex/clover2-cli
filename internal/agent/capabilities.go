@@ -5,7 +5,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/klever-coex/clover2-cli/internal/agentapi"
+	robotv1 "github.com/klever-coex/clover2-cli/robot/protocol/gen/clover2/robot/v1"
+
+	"github.com/docker/docker/client"
 )
 
 const capabilitiesRefreshInterval = 15 * time.Second
@@ -31,6 +33,17 @@ func newCapabilitySet(dockerProbe probe) *capabilitySet {
 	}
 }
 
+func dockerProbe(cli *client.Client) probe {
+	return func(ctx context.Context) bool {
+		pingCtx, cancel := context.WithTimeout(ctx, dockerPingTimeout)
+		defer cancel()
+
+		_, err := cli.Ping(pingCtx)
+
+		return err == nil
+	}
+}
+
 func (cs *capabilitySet) refresh(ctx context.Context) {
 	cs.docker.refresh(ctx)
 }
@@ -51,8 +64,8 @@ func (cs *capabilitySet) run(ctx context.Context) {
 	}
 }
 
-func (cs *capabilitySet) snapshot() agentapi.Capabilities {
-	return agentapi.Capabilities{
+func (cs *capabilitySet) snapshot() *robotv1.Capabilities {
+	return &robotv1.Capabilities{
 		Docker: cs.docker.cached.Load(),
 	}
 }

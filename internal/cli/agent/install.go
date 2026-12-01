@@ -96,7 +96,7 @@ Wants=network-online.target
 
 [Service]
 User=%s
-ExecStart=/usr/bin/clover2 agent run --listen %s --token-file %s
+ExecStart=/usr/local/bin/clover2 agent run --listen %s --token-file %s
 Restart=on-failure
 RestartSec=3
 KillMode=mixed

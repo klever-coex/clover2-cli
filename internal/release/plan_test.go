@@ -155,3 +155,47 @@ func TestConfiguredRefsAndWorktree(t *testing.T) {
 		t.Fatalf("%+v: %v", got, err)
 	}
 }
+
+func TestPreparePatchRequiresCurrentStable(t *testing.T) {
+	f := setup(t)
+	f.git("tag", "v0.3.0-rc.1")
+	if _, err := f.Prepare("0.3.1"); err == nil || !strings.Contains(err.Error(), "v0.3.0") {
+		t.Fatalf("accepted patch before stable or wrong error: %v", err)
+	}
+	rc, err := f.Promote("v0.3.0-rc.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.git("tag", "-a", rc.Tag, "-m", "stable", rc.SHA)
+	f.advance("release/0.3", "0.3.0")
+	got, err := f.Prepare("0.3.1")
+	if err != nil || got.PreviousStable != rc.Tag || !got.UpdateStores || got.CreateBranch {
+		t.Fatalf("%+v: %v", got, err)
+	}
+	f.advance("release/0.3", "0.3.1")
+	if _, err = f.Prepare("0.3.2"); err == nil {
+		t.Fatal("accepted an older stable as the current release")
+	}
+}
+
+func TestPreparePatchRejectsUnreachableTag(t *testing.T) {
+	f := setup(t)
+	f.advance("master", "0.3.0")
+	f.git("tag", "v0.3.0")
+	if _, err := f.Prepare("0.3.1"); err == nil || !strings.Contains(err.Error(), "reachable") {
+		t.Fatalf("expected ancestry error, got %v", err)
+	}
+}
+
+func TestPrepareMaintenanceWithCustomTagPrefix(t *testing.T) {
+	f := setup(t)
+	f.git("tag", "rel-0.3.0")
+	f.git("tag", "rel-0.2.2", "v0.2.2")
+	f.git("switch", "--detach", "v0.2.2")
+	f.advance("release/0.2", "0.2.2")
+	p := New(f.root, cliapp.ReleaseConfig{TagPrefix: "rel-"})
+	got, err := p.Prepare("0.2.3")
+	if err != nil || got.PreviousStable != "rel-0.2.2" || got.Branch != "release/0.2" {
+		t.Fatalf("%+v: %v", got, err)
+	}
+}

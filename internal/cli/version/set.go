@@ -10,9 +10,10 @@ import (
 
 func setCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "set VERSION",
-		Short: "Set the canonical version and sync all stores",
-		Args:  cobra.ExactArgs(1),
+		Use:     "set VERSION",
+		Short:   "Set the canonical version and sync all stores",
+		Args:    cobra.ExactArgs(1),
+		PreRunE: cliapp.ValidateOutput("stores", "updated", "version"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root, cfg, err := requireProject()
 			if err != nil {
@@ -25,21 +26,8 @@ func setCmd() *cobra.Command {
 			}
 
 			target := core.Bare(*parsed)
-			if err := core.WriteCanonVersion(root, target.String()); err != nil {
-				return err
-			}
-
-			stores, err := core.Discover(root, cfg.Exclude)
+			changed, err := core.Set(root, cfg, target)
 			if err != nil {
-				return err
-			}
-
-			changed, err := core.ChangedStores(stores, target)
-			if err != nil {
-				return err
-			}
-
-			if err := core.Sync(stores, target); err != nil {
 				return err
 			}
 

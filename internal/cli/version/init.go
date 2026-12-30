@@ -15,6 +15,7 @@ func initCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "init",
+		Args:  cobra.NoArgs,
 		Short: "Seed the canonical version from an existing store (one-time migration)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if from == "" {

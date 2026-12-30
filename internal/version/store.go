@@ -11,14 +11,14 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-// Store edits one kind of version file. Write must be surgical
-// (regex/line replacement), preserving all other formatting.
 type Store interface {
 	Name() string
 	// Reference is "<store-type>::<name>", e.g. "ros::clover2".
 	Reference() string
 	Read() (semver.Version, error)
 	Write(semver.Version) error
+	file() string
+	at(path string) Store
 }
 
 var storesByFile = map[string]func(path string) Store{
@@ -33,9 +33,6 @@ var skipDirs = map[string]bool{
 	".venv": true, "venv": true, "install": true,
 }
 
-// Discover skips stores without a readable version (missing field, bad
-// version) - matching the old CLI. Excludes are globs matched against the
-// relative dir path or any of its parts.
 func Discover(root string, exclude []string) ([]Store, error) {
 	return discover(root, exclude, false)
 }
@@ -126,21 +123,52 @@ func FindStore(stores []Store, ref string) (Store, error) {
 	return nil, fmt.Errorf("store '%s' not found", ref)
 }
 
+// Sync writes the requested version to stores without changing tooling.json.
 func Sync(stores []Store, v semver.Version) error {
+	_, err := update(stores, Bare(v), "")
+	return err
+}
+
+// update stages each physical file once, even when multiple stores share it.
+func update(stores []Store, target semver.Version, canonPath string) ([]string, error) {
+	var b batch
+	defer b.cleanup()
+	changed := []string{}
 	for _, s := range stores {
 		old, err := s.Read()
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("%s: %w", s.file(), err)
 		}
-
-		if err := s.Write(v); err != nil {
-			return fmt.Errorf("%s: %w", s.Reference(), err)
+		if old.String() == target.String() {
+			continue
 		}
-
-		slog.Info("updated store", "reference", s.Reference(), "from", old, "to", v)
+		path, err := b.stage(s.file(), false)
+		if err != nil {
+			return nil, err
+		}
+		staged := s.at(path)
+		if err := staged.Write(target); err != nil {
+			return nil, fmt.Errorf("%s: %w", s.file(), err)
+		}
+		actual, err := staged.Read()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", s.file(), err)
+		}
+		if actual.String() != target.String() {
+			return nil, fmt.Errorf("%s: expected %s after edit, got %s", s.file(), target, actual)
+		}
+		changed = append(changed, s.Reference())
 	}
-
-	return nil
+	if canonPath != "" {
+		if err := b.stageCanon(canonPath, target.String(), false); err != nil {
+			return nil, err
+		}
+	}
+	if err := b.commit(); err != nil {
+		return nil, err
+	}
+	sort.Strings(changed)
+	return changed, nil
 }
 
 // Bare strips prerelease/build with a warning: stores keep bare versions only.

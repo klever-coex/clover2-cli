@@ -3,9 +3,9 @@ description: Install the clover2 CLI and optionally compose the project version.
 
 inputs:
   version:
-    description: 'Release version to install (e.g. 0.1.0), latest by default'
+    description: 'CLI version (e.g. 0.1.0 or latest). Defaults to the exact action release tag.'
     required: false
-    default: latest
+    default: ''
   repo:
     description: 'Repository to download the release from'
     required: false
@@ -52,12 +52,18 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
         REPO: ${{ inputs.repo }}
         VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
         ARCH: ${{ steps.arch.outputs.arch }}
       run: |
-        if [[ "$VERSION" == "latest" ]]; then
-          url="https://github.com/${REPO}/releases/latest/download/clover2-cli-linux-${ARCH}"
+        version="${VERSION:-$ACTION_REF}"
+        asset="clover2-cli-linux-${ARCH}"
+        if [[ "$VERSION" == latest ]]; then
+          url="https://github.com/${REPO}/releases/latest/download/$asset"
+        elif [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          url="https://github.com/${REPO}/releases/download/v${version#v}/$asset"
         else
-          url="https://github.com/${REPO}/releases/download/v${VERSION}/clover2-cli-linux-${ARCH}"
+          echo "::error::Specify a CLI version such as 0.1.0 or latest when using an action branch or SHA."
+          exit 1
         fi
 
         curl --fail --location --silent --show-error \

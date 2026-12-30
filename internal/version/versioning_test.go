@@ -102,41 +102,6 @@ func TestBumpPatch(t *testing.T) {
 	}
 }
 
-func TestBumpRCSeries(t *testing.T) {
-	root := setupProject(t, "1.2.3")
-
-	// Only an open series may advance.
-	if err := exec.Command("git", "-C", root, "tag", "-d", "v1.2.3").Run(); err != nil {
-		t.Fatal(err)
-	}
-	// series exists: v1.2.3-rc.1 -> v1.2.3-rc.2, nothing written
-	payload, err := BumpRC(root, mustCfg(t, root), "minor")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if payload["tag"] != "v1.2.3-rc.2" || payload["stores_changed"] != false {
-		t.Errorf("payload = %v", payload)
-	}
-	if v := readStore(t, root, "package.xml"); v != "1.2.3" {
-		t.Errorf("store changed on rc advance: %q", v)
-	}
-
-	// stable tag exists and the rc series is done: fresh series from bumped base
-	if err := exec.Command("git", "-C", root, "tag", "v1.2.3").Run(); err != nil {
-		t.Fatal(err)
-	}
-	payload, err = BumpRC(root, mustCfg(t, root), "minor")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if payload["tag"] != "v1.3.0-rc.1" || payload["stores_changed"] != true {
-		t.Errorf("payload = %v", payload)
-	}
-	if v := readStore(t, root, "package.xml"); v != "1.3.0" {
-		t.Errorf("store = %q", v)
-	}
-}
-
 func TestComposeDevelop(t *testing.T) {
 	root := setupProject(t, "1.2.3")
 	payload, err := Compose(root, mustCfg(t, root), "", "", false, false)

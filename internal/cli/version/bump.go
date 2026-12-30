@@ -1,8 +1,6 @@
 package version
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 
 	"github.com/klever-coex/clover2-cli/internal/cliapp"
@@ -10,28 +8,19 @@ import (
 )
 
 func bumpCmd() *cobra.Command {
-	var base string
-
 	cmd := &cobra.Command{
-		Use:   "bump {major|minor|patch|rc}",
-		Short: "Bump the canonical version (rc advances the rc series) and sync stores",
-		Args:  cobra.ExactArgs(1),
+		Use:       "bump {major|minor|patch}",
+		Short:     "Bump the canonical version and sync stores",
+		ValidArgs: []string{"major", "minor", "patch"},
+		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		PreRunE:   cliapp.ValidateOutput("base", "stores_changed", "tag"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root, cfg, err := requireProject()
 			if err != nil {
 				return err
 			}
 
-			var payload map[string]any
-			switch args[0] {
-			case "rc":
-				payload, err = core.BumpRC(root, cfg, base)
-			case "major", "minor", "patch":
-				payload, err = core.Bump(root, cfg, args[0])
-			default:
-				return fmt.Errorf("invalid bump field '%s' (want major, minor, patch or rc)", args[0])
-			}
-
+			payload, err := core.Bump(root, cfg, args[0])
 			if err != nil {
 				return err
 			}
@@ -40,9 +29,6 @@ func bumpCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&base, "base", "minor", "base bump applied when cutting a fresh rc series")
-	cmd.RegisterFlagCompletionFunc("base", cobra.FixedCompletions([]string{"major", "minor", "patch"}, cobra.ShellCompDirectiveNoFileComp))
 	cliapp.PayloadFlags(cmd)
-
 	return cmd
 }

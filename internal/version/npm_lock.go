@@ -17,6 +17,9 @@ type npmLockStore struct {
 	nested bool
 }
 
+func (s npmLockStore) file() string         { return s.path }
+func (s npmLockStore) at(path string) Store { s.path = path; return s }
+
 func (s npmLockStore) Name() string {
 	return newNpmStore(filepath.Join(filepath.Dir(s.path), "package.json")).Name()
 }
@@ -35,8 +38,6 @@ func (s npmLockStore) keys() []string {
 	return []string{"version"}
 }
 
-// jsonField returns the byte range of an exact object path, skipping unrelated
-// values as raw JSON. Never match a dependency's version by textual order.
 func jsonField(data []byte, path ...string) (int, int, error) {
 	start, end := 0, len(data)
 	for _, key := range path {
@@ -84,7 +85,7 @@ func (s npmLockStore) Read() (semver.Version, error) {
 	return parseStrict(raw)
 }
 
-func writeNpmVersion(path string, v semver.Version, keys ...string) error {
+func writeJSONVersion(path, version string, keys ...string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -93,7 +94,7 @@ func writeNpmVersion(path string, v semver.Version, keys ...string) error {
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(Bare(v).String())
+	raw, err := json.Marshal(version)
 	if err != nil {
 		return err
 	}
@@ -105,7 +106,7 @@ func writeNpmVersion(path string, v semver.Version, keys ...string) error {
 }
 
 func (s npmLockStore) Write(v semver.Version) error {
-	return writeNpmVersion(s.path, v, s.keys()...)
+	return writeJSONVersion(s.path, Bare(v).String(), s.keys()...)
 }
 
 func lockStores(dir string) ([]Store, error) {

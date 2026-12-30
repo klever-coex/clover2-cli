@@ -59,47 +59,69 @@ func RequireCanon(cfg cliapp.Config) (semver.Version, error) {
 	return parseStrict(cfg.Version)
 }
 
-// WriteCanonVersion sets project.version in tooling/tooling.json, preserving
-// every other key (including unknown ones).
 func WriteCanonVersion(root, version string) error {
 	path := cliapp.ConfigPath(root)
-
-	var data map[string]any
-	if raw, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(raw, &data); err != nil {
-			return fmt.Errorf("%s: invalid JSON: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-
-	if data == nil {
-		data = map[string]any{}
+	var b batch
+	defer b.cleanup()
+	if err := b.stageCanon(path, version, true); err != nil {
+		return err
 	}
+	return b.commit()
+}
 
-	project, _ := data["project"].(map[string]any)
-	if project == nil {
-		project = map[string]any{}
-		data["project"] = project
+func (b *batch) stageCanon(path, version string, allowCreate bool) error {
+	next, err := b.stage(path, allowCreate)
+	if err != nil {
+		return err
 	}
-
-	project["version"] = version
-
+	data := map[string]json.RawMessage{}
+	if orig := b.byPath[path]; orig.existed {
+		if err := json.Unmarshal(orig.original, &data); err != nil {
+			return fmt.Errorf("%s: invalid JSON: %w", path, err)
+		}
+		if data == nil {
+			return fmt.Errorf("%s: expected JSON object", path)
+		}
+	}
+	project := map[string]json.RawMessage{}
+	if raw, ok := data["project"]; ok {
+		if err := json.Unmarshal(raw, &project); err != nil || project == nil {
+			return fmt.Errorf("%s: expected project object", path)
+		}
+	}
+	if _, ok := project["version"]; ok {
+		return writeJSONVersion(next, version, "project", "version")
+	}
+	project["version"], err = json.Marshal(version)
+	if err != nil {
+		return err
+	}
+	data["project"], err = json.Marshal(project)
+	if err != nil {
+		return err
+	}
 	out, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return err
 	}
+	return os.WriteFile(next, append(out, '\n'), 0600)
+}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+// Set updates the canonical version and all discovered stores in one batch.
+func Set(root string, cfg cliapp.Config, v semver.Version) ([]string, error) {
+	target := Bare(v)
+	stores, err := DiscoverStrict(root, cfg.Exclude)
+	if err != nil {
+		return nil, err
 	}
-
-	if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
-		return err
+	path := ""
+	if cfg.Version != target.String() {
+		path = cliapp.ConfigPath(root)
 	}
-
-	slog.Info("canonical version set", "version", version, "file", path)
-	return nil
+	return update(stores, target, path)
 }
 
 // Bump bumps the canonical version and syncs all stores.
@@ -114,16 +136,7 @@ func Bump(root string, cfg cliapp.Config, field string) (map[string]any, error) 
 		return nil, err
 	}
 
-	if err := WriteCanonVersion(root, target.String()); err != nil {
-		return nil, err
-	}
-
-	stores, err := Discover(root, cfg.Exclude)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := Sync(stores, target); err != nil {
+	if _, err := Set(root, cfg, target); err != nil {
 		return nil, err
 	}
 
@@ -131,80 +144,6 @@ func Bump(root string, cfg cliapp.Config, field string) (map[string]any, error) 
 		"base":           target.String(),
 		"tag":            tagPrefix + target.String(),
 		"stores_changed": true,
-	}, nil
-}
-
-func BumpRC(root string, cfg cliapp.Config, baseField string) (map[string]any, error) {
-	current, err := RequireCanon(cfg)
-	if err != nil {
-		return nil, err
-	}
-
-	rcNames, stableExists := []string{}, false
-	tags, repoErr := git.Tags(root)
-	switch {
-	case repoErr == nil:
-		for _, name := range tags {
-			if strings.HasPrefix(name, tagPrefix+current.String()+"-rc.") {
-				rcNames = append(rcNames, name)
-			}
-
-			if name == tagPrefix+current.String() {
-				stableExists = true
-			}
-		}
-	case repoErr == git.ErrNotRepo:
-		slog.Warn("not a git repo; treating as a fresh rc base", "version", current)
-	default:
-		return nil, repoErr
-	}
-
-	if !stableExists && len(rcNames) > 0 {
-		next := 1
-		for _, name := range rcNames {
-			var n int
-			if _, err := fmt.Sscanf(name, tagPrefix+current.String()+"-rc.%d", &n); err == nil && n >= next {
-				next = n + 1
-			}
-		}
-
-		return map[string]any{
-			"base":           current.String(),
-			"tag":            fmt.Sprintf("%s%s-rc.%d", tagPrefix, current, next),
-			"stores_changed": false,
-		}, nil
-	}
-
-	if stableExists {
-		target, err := bumpField(current, baseField)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := WriteCanonVersion(root, target.String()); err != nil {
-			return nil, err
-		}
-
-		stores, err := Discover(root, cfg.Exclude)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := Sync(stores, target); err != nil {
-			return nil, err
-		}
-
-		return map[string]any{
-			"base":           target.String(),
-			"tag":            fmt.Sprintf("%s%s-rc.1", tagPrefix, target),
-			"stores_changed": true,
-		}, nil
-	}
-
-	return map[string]any{
-		"base":           current.String(),
-		"tag":            fmt.Sprintf("%s%s-rc.1", tagPrefix, current),
-		"stores_changed": false,
 	}, nil
 }
 

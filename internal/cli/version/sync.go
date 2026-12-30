@@ -9,8 +9,10 @@ import (
 
 func syncCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "sync",
-		Short: "Write the canonical version into all stores",
+		Use:     "sync",
+		Args:    cobra.NoArgs,
+		Short:   "Write the canonical version into all stores",
+		PreRunE: cliapp.ValidateOutput("stores", "updated"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root, cfg, err := requireProject()
 			if err != nil {
@@ -22,7 +24,7 @@ func syncCmd() *cobra.Command {
 				return err
 			}
 
-			stores, err := core.Discover(root, cfg.Exclude)
+			stores, err := core.DiscoverStrict(root, cfg.Exclude)
 			if err != nil {
 				return err
 			}

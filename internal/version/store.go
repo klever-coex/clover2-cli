@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -36,6 +37,15 @@ var skipDirs = map[string]bool{
 // version) - matching the old CLI. Excludes are globs matched against the
 // relative dir path or any of its parts.
 func Discover(root string, exclude []string) ([]Store, error) {
+	return discover(root, exclude, false)
+}
+
+// DiscoverStrict additionally reports malformed project manifests during CI.
+func DiscoverStrict(root string, exclude []string) ([]Store, error) {
+	return discover(root, exclude, true)
+}
+
+func discover(root string, exclude []string, strict bool) ([]Store, error) {
 	var stores []Store
 
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -62,12 +72,22 @@ func Discover(root string, exclude []string) ([]Store, error) {
 		s := newStore(path)
 		v, err := s.Read()
 		if err != nil {
+			if strict {
+				return fmt.Errorf("%s: %w", path, err)
+			}
 			slog.Debug("skipping store", "path", path, "reason", err)
 			return nil
 		}
 
 		slog.Debug("found store", "reference", s.Reference(), "version", v)
 		stores = append(stores, s)
+		if d.Name() == "package.json" {
+			locks, err := lockStores(filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+			stores = append(stores, locks...)
+		}
 		return nil
 	})
 
@@ -123,8 +143,8 @@ func Sync(stores []Store, v semver.Version) error {
 	return nil
 }
 
-// bare strips prerelease/build with a warning: stores keep bare versions only.
-func bare(v semver.Version) semver.Version {
+// Bare strips prerelease/build with a warning: stores keep bare versions only.
+func Bare(v semver.Version) semver.Version {
 	if v.Prerelease() != "" || v.Metadata() != "" {
 		slog.Warn("version carries a suffix; stores keep bare versions only", "version", v)
 	}
@@ -158,4 +178,22 @@ func parseStrict(s string) (semver.Version, error) {
 	}
 
 	return *v, nil
+}
+
+// ChangedStores returns sorted references whose version differs from canon.
+func ChangedStores(stores []Store, canon semver.Version) ([]string, error) {
+	changed := []string{}
+	for _, s := range stores {
+		v, err := s.Read()
+		if err != nil {
+			return nil, err
+		}
+
+		if v.String() != canon.String() {
+			changed = append(changed, s.Reference())
+		}
+	}
+
+	sort.Strings(changed)
+	return changed, nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 
 	"github.com/klever-coex/clover2-cli/internal/cliapp"
+	"github.com/klever-coex/clover2-cli/internal/git"
 )
 
 const tagPrefix = "v"
@@ -28,7 +29,7 @@ func parseTag(tag string) (semver.Version, error) {
 	return v, nil
 }
 
-func initCanon(root string, cfg cliapp.Config, from string) error {
+func InitCanon(root string, cfg cliapp.Config, from string) error {
 	if cfg.Version != "" {
 		return fmt.Errorf("canonical version already set to %s (use 'version set' to change)", cfg.Version)
 	}
@@ -48,19 +49,19 @@ func initCanon(root string, cfg cliapp.Config, from string) error {
 		return err
 	}
 
-	return writeCanonVersion(root, bare(v).String())
+	return WriteCanonVersion(root, Bare(v).String())
 }
 
-func requireCanon(cfg cliapp.Config) (semver.Version, error) {
+func RequireCanon(cfg cliapp.Config) (semver.Version, error) {
 	if cfg.Version == "" {
 		return semver.Version{}, fmt.Errorf("no canonical version in tooling.json (project.version); run 'clover2 version init'")
 	}
 	return parseStrict(cfg.Version)
 }
 
-// writeCanonVersion sets project.version in tooling/tooling.json, preserving
+// WriteCanonVersion sets project.version in tooling/tooling.json, preserving
 // every other key (including unknown ones).
-func writeCanonVersion(root, version string) error {
+func WriteCanonVersion(root, version string) error {
 	path := cliapp.ConfigPath(root)
 
 	var data map[string]any
@@ -103,7 +104,7 @@ func writeCanonVersion(root, version string) error {
 
 // Bump bumps the canonical version and syncs all stores.
 func Bump(root string, cfg cliapp.Config, field string) (map[string]any, error) {
-	current, err := requireCanon(cfg)
+	current, err := RequireCanon(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func Bump(root string, cfg cliapp.Config, field string) (map[string]any, error) 
 		return nil, err
 	}
 
-	if err := writeCanonVersion(root, target.String()); err != nil {
+	if err := WriteCanonVersion(root, target.String()); err != nil {
 		return nil, err
 	}
 
@@ -134,13 +135,13 @@ func Bump(root string, cfg cliapp.Config, field string) (map[string]any, error) 
 }
 
 func BumpRC(root string, cfg cliapp.Config, baseField string) (map[string]any, error) {
-	current, err := requireCanon(cfg)
+	current, err := RequireCanon(cfg)
 	if err != nil {
 		return nil, err
 	}
 
 	rcNames, stableExists := []string{}, false
-	tags, repoErr := gitTags(root)
+	tags, repoErr := git.Tags(root)
 	switch {
 	case repoErr == nil:
 		for _, name := range tags {
@@ -152,13 +153,13 @@ func BumpRC(root string, cfg cliapp.Config, baseField string) (map[string]any, e
 				stableExists = true
 			}
 		}
-	case repoErr == errNotRepo:
+	case repoErr == git.ErrNotRepo:
 		slog.Warn("not a git repo; treating as a fresh rc base", "version", current)
 	default:
 		return nil, repoErr
 	}
 
-	if len(rcNames) > 0 {
+	if !stableExists && len(rcNames) > 0 {
 		next := 1
 		for _, name := range rcNames {
 			var n int
@@ -180,7 +181,7 @@ func BumpRC(root string, cfg cliapp.Config, baseField string) (map[string]any, e
 			return nil, err
 		}
 
-		if err := writeCanonVersion(root, target.String()); err != nil {
+		if err := WriteCanonVersion(root, target.String()); err != nil {
 			return nil, err
 		}
 
@@ -208,15 +209,15 @@ func BumpRC(root string, cfg cliapp.Config, baseField string) (map[string]any, e
 }
 
 func Compose(root string, cfg cliapp.Config, ref, mode string, latestRC, latestStable bool) (map[string]any, error) {
-	if _, err := gitHead(root); err != nil {
+	if _, err := git.Head(root); err != nil {
 		return nil, fmt.Errorf("'%s': %w", root, err)
 	}
 
 	if latestRC || latestStable {
-		return latestTag(root, latestRC)
+		return LatestTag(root, latestRC, "", "")
 	}
 
-	base, err := requireCanon(cfg)
+	base, err := RequireCanon(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -235,12 +236,12 @@ func Compose(root string, cfg cliapp.Config, ref, mode string, latestRC, latestS
 			return nil, err
 		}
 
-		tags, _ := gitTags(root)
+		tags, _ := git.Tags(root)
 		if !contains(tags, tagName) {
 			return nil, fmt.Errorf("tag '%s' not found in repository", tagName)
 		}
 
-		hash, err := gitCommitOf(root, tagName)
+		hash, err := git.CommitOf(root, "refs/tags/"+tagName)
 		if err != nil {
 			return nil, err
 		}
@@ -260,7 +261,7 @@ func Compose(root string, cfg cliapp.Config, ref, mode string, latestRC, latestS
 
 	var hash string
 	if ref != "" {
-		h, err := gitCommitOf(root, ref)
+		h, err := git.CommitOf(root, ref)
 		if err != nil {
 			slog.Warn("ref not found; using HEAD", "ref", ref)
 		} else {
@@ -269,7 +270,7 @@ func Compose(root string, cfg cliapp.Config, ref, mode string, latestRC, latestS
 	}
 
 	if hash == "" {
-		h, err := gitHead(root)
+		h, err := git.Head(root)
 		if err != nil {
 			return nil, err
 		}
@@ -296,8 +297,15 @@ func Compose(root string, cfg cliapp.Config, ref, mode string, latestRC, latestS
 	}, nil
 }
 
-func latestTag(root string, rc bool) (map[string]any, error) {
-	tags, err := gitTags(root)
+// LatestTag optionally filters tags by the numeric major.minor line and ancestry.
+func LatestTag(root string, rc bool, series, ref string) (map[string]any, error) {
+	if series != "" {
+		v, err := parseStrict(series + ".0")
+		if err != nil || fmt.Sprintf("%d.%d", v.Major(), v.Minor()) != series {
+			return nil, cliapp.ExitErrorf(cliapp.ExitBadArgument, "invalid series %q", series)
+		}
+	}
+	tags, err := git.TagsMerged(root, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -323,6 +331,9 @@ func latestTag(root string, rc bool) (map[string]any, error) {
 			continue
 		}
 
+		if series != "" && fmt.Sprintf("%d.%d", v.Major(), v.Minor()) != series {
+			continue
+		}
 		if best.name == "" || v.Compare(&best.v) > 0 {
 			best.name, best.v = name, v
 		}
@@ -338,10 +349,10 @@ func latestTag(root string, rc bool) (map[string]any, error) {
 
 	version := best.v
 	if rc {
-		version = bare(version)
+		version = Bare(version)
 	}
 
-	hash, err := gitCommitOf(root, best.name)
+	hash, err := git.CommitOf(root, "refs/tags/"+best.name)
 	if err != nil {
 		return nil, err
 	}
@@ -356,14 +367,14 @@ func latestTag(root string, rc bool) (map[string]any, error) {
 func versionForMode(root string, base semver.Version, mode, hash string) (string, error) {
 	if mode == "develop" || mode == "master" {
 		build := hash
-		if gitIsDirty(root) {
+		if git.IsDirty(root) {
 			build += ".dirty"
 		}
 
-		return fmt.Sprintf("%s-dev.%d+%s", base, gitCommitsBehind(root), build), nil
+		return fmt.Sprintf("%s-dev.%d+%s", base, git.CommitsBehind(root), build), nil
 	}
 
-	tag := gitExactTag(root)
+	tag := git.ExactTag(root)
 	if tag != "" {
 		version, err := parseTag(tag)
 		if err != nil {

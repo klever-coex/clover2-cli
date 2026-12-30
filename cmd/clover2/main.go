@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/spf13/cobra"
+
 	"github.com/klever-coex/clover2-cli/internal/agent"
 	"github.com/klever-coex/clover2-cli/internal/artifact"
+	"github.com/klever-coex/clover2-cli/internal/cli/release"
+	"github.com/klever-coex/clover2-cli/internal/cli/version"
 	"github.com/klever-coex/clover2-cli/internal/cliapp"
-	"github.com/klever-coex/clover2-cli/internal/version"
-	"github.com/spf13/cobra"
 )
 
 func main() {
@@ -30,7 +32,7 @@ func main() {
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return cliapp.ExitErrorf(cliapp.ExitBadArgument, "%v", err)
 	})
-	root.AddCommand(version.Command(), artifact.Command(), agent.Command())
+	root.AddCommand(version.Command(), release.Command(), artifact.Command(), agent.Command())
 
 	if err := root.Execute(); err != nil {
 		code := cliapp.ExitGeneric

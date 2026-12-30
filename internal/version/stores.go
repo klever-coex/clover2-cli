@@ -89,7 +89,7 @@ func (s pyProjectStore) Write(v semver.Version) error {
 		return fmt.Errorf("no version field in %s", s.path)
 	}
 
-	return replaceTomlValue(s.path, idx, "version", bare(v).String())
+	return replaceTomlValue(s.path, idx, "version", Bare(v).String())
 }
 
 func (s pyProjectStore) Reference() string { return "pyproject::" + s.Name() }
@@ -154,23 +154,8 @@ func (s npmStore) Read() (semver.Version, error) {
 	return v, nil
 }
 
-var npmVersionRe = regexp.MustCompile(`("version"\s*:\s*")([^"]*)(")`)
-
 func (s npmStore) Write(v semver.Version) error {
-	text := string(readFile(s.path))
-	loc := npmVersionRe.FindStringSubmatchIndex(text)
-	if loc == nil {
-		return fmt.Errorf("no version field in %s", s.path)
-	}
-
-	// splice the first match only: replace exactly the captured value (group 2),
-	// nested "version" keys stay untouched
-	var b strings.Builder
-	b.WriteString(text[:loc[4]])
-	b.WriteString(bare(v).String())
-	b.WriteString(text[loc[5]:])
-
-	return os.WriteFile(s.path, []byte(b.String()), 0o644)
+	return writeNpmVersion(s.path, v, "version")
 }
 
 func (s npmStore) Reference() string { return "npm::" + s.Name() }
@@ -235,7 +220,7 @@ func (s galaxyStore) Write(v semver.Version) error {
 	}
 
 	q := yamlQuoteStyle(m[2])
-	newText := galaxyVersionRe.ReplaceAllString(text, "${1}"+q+bare(v).String()+q+"${3}")
+	newText := galaxyVersionRe.ReplaceAllString(text, "${1}"+q+Bare(v).String()+q+"${3}")
 	return os.WriteFile(s.path, []byte(newText), 0o644)
 }
 
@@ -280,7 +265,7 @@ func (s rosStore) Write(v semver.Version) error {
 		return fmt.Errorf("no version field in %s", s.path)
 	}
 
-	newText := rosVersionRe.ReplaceAllString(text, `${1}<version>`+bare(v).String()+`</version>`)
+	newText := rosVersionRe.ReplaceAllString(text, `${1}<version>`+Bare(v).String()+`</version>`)
 	return os.WriteFile(s.path, []byte(newText), 0o644)
 }
 

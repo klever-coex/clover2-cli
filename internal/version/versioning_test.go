@@ -105,6 +105,10 @@ func TestBumpPatch(t *testing.T) {
 func TestBumpRCSeries(t *testing.T) {
 	root := setupProject(t, "1.2.3")
 
+	// Only an open series may advance.
+	if err := exec.Command("git", "-C", root, "tag", "-d", "v1.2.3").Run(); err != nil {
+		t.Fatal(err)
+	}
 	// series exists: v1.2.3-rc.1 -> v1.2.3-rc.2, nothing written
 	payload, err := BumpRC(root, mustCfg(t, root), "minor")
 	if err != nil {
@@ -118,7 +122,7 @@ func TestBumpRCSeries(t *testing.T) {
 	}
 
 	// stable tag exists and the rc series is done: fresh series from bumped base
-	if err := exec.Command("git", "-C", root, "tag", "-d", "v1.2.3-rc.1").Run(); err != nil {
+	if err := exec.Command("git", "-C", root, "tag", "v1.2.3").Run(); err != nil {
 		t.Fatal(err)
 	}
 	payload, err = BumpRC(root, mustCfg(t, root), "minor")
@@ -202,7 +206,7 @@ func TestChangedStores(t *testing.T) {
 	}
 	stores := []Store{write("b.xml", "2.0.0"), write("a.xml", "1.0.0")}
 
-	changed, err := changedStores(stores, parseStrict2(t, "1.0.0"))
+	changed, err := ChangedStores(stores, parseStrict2(t, "1.0.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +228,7 @@ func TestWriteCanonVariants(t *testing.T) {
 	// creates the file when it does not exist
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, cliapp.ConfigDir), 0o755)
-	if err := writeCanonVersion(dir, "3.2.1"); err != nil {
+	if err := WriteCanonVersion(dir, "3.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	if cfg, err := cliapp.LoadDir(dir); err != nil || cfg.Version != "3.2.1" {
@@ -238,13 +242,30 @@ func TestWriteCanonVariants(t *testing.T) {
 	if err := os.WriteFile(cliapp.ConfigPath(dir2), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeCanonVersion(dir2, "3.2.1"); err != nil {
+	if err := WriteCanonVersion(dir2, "3.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(cliapp.ConfigPath(dir2))
 	for _, want := range []string{`"version": "3.2.1"`, `"name": "t"`, `"custom"`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("missing %s in:\n%s", want, data)
+		}
+	}
+}
+
+func TestLatestTagFilter(t *testing.T) {
+	root := setupProject(t, "1.2.3")
+	for _, tag := range []string{"v1.2.10", "v2.0.0"} {
+		if err := exec.Command("git", "-C", root, "tag", tag).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ line, ref, want string }{
+		{"", "", "v2.0.0"}, {"1.2", "HEAD", "v1.2.10"}, {"1.2", "v1.2.3", "v1.2.3"},
+	} {
+		got, err := LatestTag(root, false, tc.line, tc.ref)
+		if err != nil || got["tag"] != tc.want {
+			t.Fatalf("%+v: %v, %v", tc, got, err)
 		}
 	}
 }

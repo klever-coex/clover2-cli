@@ -1,29 +1,38 @@
 # clover2-cli
 
-Clover2 platform manager: release pipeline (project versions, artifacts) and robot fleet management. One static Go binary.
+Manage Clover2 project versions, releases, artifacts and robots from the command line.
 
 ## Install
 
-Download a binary from [releases](https://github.com/klever-coex/clover2-cli/releases)
-(`clover2-cli-linux-amd64`, `clover2-cli-linux-arm64`), put it
-on PATH and make it executable:
-
-```bash
+```sh
 curl -fsSL https://github.com/klever-coex/clover2-cli/releases/latest/download/install.sh | sh
 ```
 
-Or install the deb package - it also installs shell completions and the
-`clover2-agent@.service` template (the service is never started automatically):
-
-```bash
-sudo dpkg -i clover2-cli_0.1.0_linux_arm64.deb
-sudo systemctl enable --now clover2-agent@pi   # run the agent as user pi
-```
+The [Debian package](https://github.com/klever-coex/clover2-cli/releases) also includes
+shell completions and the optional `clover2-agent@.service` systemd unit.
 
 ## Usage
 
-```bash
+Run from a project containing `tooling/tooling.json` or pass `--root PATH`.
+
+```sh
 clover2 version status
-clover2 version bump rc
+clover2 version check
+clover2 version bump patch
 clover2 artifact push build/app.tar.gz
 ```
+
+## Release planning
+
+Fetch the full Git history, remote branches and tags first. Each command prints
+a plan for one stage. CI creates branches, opens PRs, tags commits and publishes releases.
+
+```sh
+clover2 release prepare --version 0.3.0
+clover2 release development --version 0.4.0
+clover2 release candidate --version 0.3.0
+clover2 release promote --from v0.3.0-rc.1
+```
+
+Use `--json` for the full plan or `--field sha` for the commit.
+In GitHub Actions, pin the CLI binary with `with.version`.

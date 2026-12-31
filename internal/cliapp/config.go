@@ -14,8 +14,18 @@ const (
 	RootEnv    = "CLOVER2_ROOT"
 )
 
+// ReleaseConfig controls how the release planner locates refs.
+type ReleaseConfig struct {
+	Remote          string `json:"remote"`
+	MainBranch      string `json:"main_branch"`
+	BranchPrefix    string `json:"branch_prefix"`
+	TagPrefix       string `json:"tag_prefix"`
+	RequireLatestRC *bool  `json:"require_latest_rc"`
+}
+
 // Config is the typed view of tooling/tooling.json. Unknown keys are ignored.
 type Config struct {
+	Release  ReleaseConfig
 	Name     string   // [project] name
 	Version  string   // [project] version: the canonical version
 	Exclude  []string // [version] exclude: glob list for store scanning
@@ -84,6 +94,7 @@ func isProject(dir string) bool {
 
 func parse(path string) (Config, error) {
 	var raw struct {
+		Release ReleaseConfig `json:"release"`
 		Project struct {
 			Name    string `json:"name"`
 			Version string `json:"version"`
@@ -109,6 +120,7 @@ func parse(path string) (Config, error) {
 
 	return Config{
 		Name:    raw.Project.Name,
+		Release: raw.Release,
 		Version: raw.Project.Version,
 		Exclude: raw.Version.Exclude,
 	}, nil

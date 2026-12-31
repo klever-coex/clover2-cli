@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -62,12 +63,33 @@ func PayloadFlags(cmd *cobra.Command) {
 	cmd.Flags().String("field", "", "print a single payload field")
 }
 
-func Emit(cmd *cobra.Command, res Result) error {
+func outputOptions(cmd *cobra.Command) (bool, string, error) {
 	asJSON, _ := cmd.Flags().GetBool("json")
 	field, _ := cmd.Flags().GetString("field")
-
 	if asJSON && field != "" {
-		return ExitErrorf(ExitBadArgument, "--json and --field are mutually exclusive")
+		return false, "", ExitErrorf(ExitBadArgument, "--json and --field are mutually exclusive")
+	}
+	return asJSON, field, nil
+}
+
+// ValidateOutput rejects invalid output options before a mutating command runs.
+func ValidateOutput(fields ...string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, _ []string) error {
+		_, field, err := outputOptions(cmd)
+		if err != nil {
+			return err
+		}
+		if field != "" && !slices.Contains(fields, field) {
+			return ExitErrorf(ExitBadArgument, "unknown field '%s'; available: %v", field, fields)
+		}
+		return nil
+	}
+}
+
+func Emit(cmd *cobra.Command, res Result) error {
+	asJSON, field, err := outputOptions(cmd)
+	if err != nil {
+		return err
 	}
 
 	switch {

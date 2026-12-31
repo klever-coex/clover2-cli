@@ -1,8 +1,11 @@
 package version
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,15 +14,13 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-// Each store edits its file surgically - no TOML/XML round-tripping,
-// the version value is replaced in place.
-
 type pyProjectStore struct{ path string }
 
 func newPyProjectStore(path string) Store { return pyProjectStore{path} }
 
-// findKey returns the value and line index of `key = "value"` inside the
-// given TOML section (e.g. "[project]", "tool.poetry").
+func (s pyProjectStore) file() string         { return s.path }
+func (s pyProjectStore) at(path string) Store { s.path = path; return s }
+
 func (s pyProjectStore) findKey(header, key string) (string, int, bool) {
 	lines := fileLines(s.path)
 	inHeader := false
@@ -47,8 +48,6 @@ func (s pyProjectStore) findKey(header, key string) (string, int, bool) {
 	return "", -1, false
 }
 
-// versionHeader picks the section carrying the version: [project] first,
-// then [tool.poetry].
 func (s pyProjectStore) versionHeader() string {
 	if _, _, ok := s.findKey("[project]", "version"); ok {
 		return "[project]"
@@ -89,7 +88,7 @@ func (s pyProjectStore) Write(v semver.Version) error {
 		return fmt.Errorf("no version field in %s", s.path)
 	}
 
-	return replaceTomlValue(s.path, idx, "version", bare(v).String())
+	return replaceTomlValue(s.path, idx, "version", Bare(v).String())
 }
 
 func (s pyProjectStore) Reference() string { return "pyproject::" + s.Name() }
@@ -100,8 +99,6 @@ func tomlKeyRe(key string) *regexp.Regexp {
 	return regexp.MustCompile(`^\s*` + key + `\s*=\s*"([^"]*)"`)
 }
 
-// replaceTomlValue rewrites `key = "..."` on line idx, keeping the rest of
-// the line (comments, spacing) intact.
 func replaceTomlValue(path string, idx int, key, newValue string) error {
 	lines := fileLines(path)
 	if idx < 0 || idx >= len(lines) {
@@ -122,6 +119,9 @@ func replaceTomlValue(path string, idx int, key, newValue string) error {
 type npmStore struct{ path string }
 
 func newNpmStore(path string) Store { return npmStore{path} }
+
+func (s npmStore) file() string         { return s.path }
+func (s npmStore) at(path string) Store { s.path = path; return s }
 
 func (s npmStore) Name() string {
 	var data struct {
@@ -154,23 +154,8 @@ func (s npmStore) Read() (semver.Version, error) {
 	return v, nil
 }
 
-var npmVersionRe = regexp.MustCompile(`("version"\s*:\s*")([^"]*)(")`)
-
 func (s npmStore) Write(v semver.Version) error {
-	text := string(readFile(s.path))
-	loc := npmVersionRe.FindStringSubmatchIndex(text)
-	if loc == nil {
-		return fmt.Errorf("no version field in %s", s.path)
-	}
-
-	// splice the first match only: replace exactly the captured value (group 2),
-	// nested "version" keys stay untouched
-	var b strings.Builder
-	b.WriteString(text[:loc[4]])
-	b.WriteString(bare(v).String())
-	b.WriteString(text[loc[5]:])
-
-	return os.WriteFile(s.path, []byte(b.String()), 0o644)
+	return writeJSONVersion(s.path, Bare(v).String(), "version")
 }
 
 func (s npmStore) Reference() string { return "npm::" + s.Name() }
@@ -186,8 +171,6 @@ var (
 	galaxyNameRe    = regexp.MustCompile(`(?m)^name\s*:\s*("[^"]*"|'[^']*'|[^\s"'#]+)`)
 )
 
-// yamlQuoteStyle returns the quote character of the original value (""
-// when unquoted) so Write can preserve it.
 func yamlQuoteStyle(s string) string {
 	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') {
 		return s[:1]
@@ -203,6 +186,9 @@ func unquoteYaml(s string) string {
 
 	return s
 }
+
+func (s galaxyStore) file() string         { return s.path }
+func (s galaxyStore) at(path string) Store { s.path = path; return s }
 
 func (s galaxyStore) Name() string {
 	if m := galaxyNameRe.FindStringSubmatch(string(readFile(s.path))); m != nil {
@@ -235,7 +221,7 @@ func (s galaxyStore) Write(v semver.Version) error {
 	}
 
 	q := yamlQuoteStyle(m[2])
-	newText := galaxyVersionRe.ReplaceAllString(text, "${1}"+q+bare(v).String()+q+"${3}")
+	newText := galaxyVersionRe.ReplaceAllString(text, "${1}"+q+Bare(v).String()+q+"${3}")
 	return os.WriteFile(s.path, []byte(newText), 0o644)
 }
 
@@ -247,10 +233,10 @@ type rosStore struct{ path string }
 
 func newRosStore(path string) Store { return rosStore{path} }
 
-var (
-	rosVersionRe = regexp.MustCompile(`(?m)^(\s*)<version>([^<]*)</version>\s*$`)
-	rosNameRe    = regexp.MustCompile(`<name>([^<]*)</name>`)
-)
+var rosNameRe = regexp.MustCompile(`<name>([^<]*)</name>`)
+
+func (s rosStore) file() string         { return s.path }
+func (s rosStore) at(path string) Store { s.path = path; return s }
 
 func (s rosStore) Name() string {
 	if m := rosNameRe.FindStringSubmatch(string(readFile(s.path))); m != nil {
@@ -260,28 +246,76 @@ func (s rosStore) Name() string {
 	return filepath.Base(filepath.Dir(s.path))
 }
 
+// Locate the package version without reformatting XML or editing comments
+// and nested version elements. Parse the rest too, including the closing tag.
+func rosVersionSpan(data []byte) (int, int, error) {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	depth, start, end := 0, -1, -1
+	seenRoot := false
+	for {
+		offset := int(dec.InputOffset())
+		token, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			if depth == 0 {
+				if seenRoot || t.Name.Local != "package" {
+					return 0, 0, fmt.Errorf("expected a single package root")
+				}
+				seenRoot = true
+			}
+			depth++
+			if depth == 2 && t.Name.Local == "version" {
+				if start >= 0 {
+					return 0, 0, fmt.Errorf("multiple package versions")
+				}
+				start = int(dec.InputOffset())
+			}
+		case xml.EndElement:
+			if depth == 2 && t.Name.Local == "version" {
+				end = offset
+			}
+			depth--
+		case xml.CharData:
+			if depth == 0 && len(bytes.TrimSpace(t)) != 0 {
+				return 0, 0, fmt.Errorf("text outside package root")
+			}
+		}
+	}
+	if start < 0 || end <= start {
+		return 0, 0, fmt.Errorf("missing package version")
+	}
+	return start, end, nil
+}
+
 func (s rosStore) Read() (semver.Version, error) {
-	m := rosVersionRe.FindStringSubmatch(string(readFile(s.path)))
-	if m == nil {
-		return semver.Version{}, fmt.Errorf("no version field in %s", s.path)
-	}
-
-	v, err := parseStrict(strings.TrimSpace(m[2]))
+	data, err := os.ReadFile(s.path)
 	if err != nil {
-		return semver.Version{}, fmt.Errorf("invalid version in %s: %s", s.path, m[2])
+		return semver.Version{}, err
 	}
-
-	return v, nil
+	start, end, err := rosVersionSpan(data)
+	if err != nil {
+		return semver.Version{}, err
+	}
+	return parseStrict(strings.TrimSpace(string(data[start:end])))
 }
 
 func (s rosStore) Write(v semver.Version) error {
-	text := string(readFile(s.path))
-	if !rosVersionRe.MatchString(text) {
-		return fmt.Errorf("no version field in %s", s.path)
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return err
 	}
-
-	newText := rosVersionRe.ReplaceAllString(text, `${1}<version>`+bare(v).String()+`</version>`)
-	return os.WriteFile(s.path, []byte(newText), 0o644)
+	start, end, err := rosVersionSpan(data)
+	if err != nil {
+		return err
+	}
+	updated := append(data[:start:start], Bare(v).String()...)
+	return os.WriteFile(s.path, append(updated, data[end:]...), 0644)
 }
 
 func (s rosStore) Reference() string { return "ros::" + s.Name() }
